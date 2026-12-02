@@ -17,15 +17,6 @@ export async function fetchProfile(userId) {
   return data;
 }
 
-export async function createRoleInvite(role) {
-  ensureConfigured();
-  const { data, error } = await supabase.rpc("create_role_invite", {
-    p_role: role
-  });
-  if (error) throw error;
-  return data;
-}
-
 export async function fetchReports() {
   ensureConfigured();
   const { data, error } = await supabase

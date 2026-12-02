@@ -40,9 +40,17 @@ Configure também **Authentication → URL Configuration** com a URL da aplicaç
 
 O cadastro público usa nome de usuário e senha. O nome é normalizado (sem acentos, espaços convertidos em pontos) e deve ser único; o Supabase Auth recebe um endereço interno `nome@users.banestes.invalid`, que não recebe mensagens. Desative a confirmação de e-mail em **Authentication → Sign In / Providers → Email** para que as contas possam entrar sem confirmação. Não há recuperação automática de senha; quem esquecê-la deve pedir ajuda ao administrador para redefini-la pela Supabase Auth Admin API. Nunca exponha a chave `service_role` no frontend. Contas antigas ainda podem entrar usando o e-mail original no campo **Nome**.
 
-No cadastro, a pessoa pode escolher Funcionário, RH ou Coordenador. RH e Coordenador exigem um convite de uso único, válido por 7 dias, gerado por um coordenador autenticado no botão **Convites**. O banco valida e consome o convite ao criar o perfil; não confia apenas no cargo enviado pelo navegador. O cargo mostrado após o login vem do perfil salvo.
+Novas contas recebem sempre o cargo `funcionario`. O cargo mostrado após o login vem do perfil salvo e não é escolhido na tela de login. Para promover uma conta nova a coordenador, substitua `nome.usuario` pelo nome normalizado:
 
-Para ativar os convites em um Supabase que já tem as tabelas iniciais, aplique somente a migração aditiva `supabase/migrations/20261202180000_role_signup_invites.sql` pelo SQL Editor. Não execute novamente a migração inicial. A função de criação de convites só pode ser chamada por coordenadores.
+```sql
+update public.profiles p
+set role = 'coordenador'
+from auth.users u
+where p.id = u.id
+  and u.email = 'nome.usuario@users.banestes.invalid';
+```
+
+Use `rh` no lugar de `coordenador` para conceder o perfil RH.
 
 ### Criar o primeiro coordenador
 

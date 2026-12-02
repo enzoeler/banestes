@@ -34,11 +34,27 @@ npx supabase functions deploy jira
 
 O `project-ref` é o identificador do projeto no painel Supabase. A migração cria perfis, apontamentos, lançamentos, políticas RLS e a tabela privada das configurações Jira. A Edge Function recebe credenciais do usuário autenticado e mantém o token Jira somente no servidor.
 
-Configure também **Authentication → URL Configuration** com a URL da aplicação na Vercel e `http://localhost:5173` para desenvolvimento. Se a confirmação de e-mail estiver ativa, confirme o endereço antes de entrar.
+Configure também **Authentication → URL Configuration** com a URL da aplicação na Vercel e `http://localhost:5173` para desenvolvimento. Para o cadastro sem e-mail, desative a confirmação por e-mail conforme a seção abaixo.
+
+## Cadastro sem e-mail
+
+O cadastro público usa nome de usuário e senha. O nome é normalizado (sem acentos, espaços convertidos em pontos) e deve ser único; o Supabase Auth recebe um endereço interno `nome@users.banestes.invalid`, que não recebe mensagens. Desative a confirmação de e-mail em **Authentication → Sign In / Providers → Email** para que as contas possam entrar sem confirmação. Não há recuperação automática de senha; quem esquecê-la deve pedir ajuda ao administrador para redefini-la pela Supabase Auth Admin API. Nunca exponha a chave `service_role` no frontend. Contas antigas ainda podem entrar usando o e-mail original no campo **Nome**.
+
+Novas contas recebem sempre o cargo `funcionario`. O cargo mostrado após o login vem do perfil salvo e não é escolhido na tela de login. Para promover uma conta nova a coordenador, substitua `nome.usuario` pelo nome normalizado:
+
+```sql
+update public.profiles p
+set role = 'coordenador'
+from auth.users u
+where p.id = u.id
+  and u.email = 'nome.usuario@users.banestes.invalid';
+```
+
+Use `rh` no lugar de `coordenador` para conceder o perfil RH.
 
 ### Criar o primeiro coordenador
 
-Novas contas recebem automaticamente o perfil `funcionario`; não é possível escolher privilégios na tela de cadastro. Depois de criar e confirmar sua conta, execute no **SQL Editor** do Supabase, substituindo o e-mail:
+Para uma conta antiga criada com e-mail, execute no **SQL Editor** do Supabase, substituindo o e-mail:
 
 ```sql
 update public.profiles

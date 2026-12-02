@@ -20,6 +20,24 @@ const PERFIS = {
   coordenador: "Coordenador"
 };
 
+const AUTH_ALIAS_DOMAIN = "users.banestes.invalid";
+
+function emailInternoDoNome(nome) {
+  const usuario = nome.trim()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, ".")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^\.+|\.+$/g, "");
+
+  if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(usuario)) {
+    throw new Error("Use um nome único com 3 a 32 caracteres: letras, números, ponto, hífen ou sublinhado.");
+  }
+
+  return `${usuario}@${AUTH_ALIAS_DOMAIN}`;
+}
+
 const DEMOS = [
   "Hoje passei 2 horas na reunião do Pix, depois fiquei 4 horas desenvolvendo a tela do aplicativo e no final do dia gastei 2 horas resolvendo o erro do suporte.",
   "Fiz reunião do Pix por 1h30, desenvolvi o app por 5 horas e atendi chamado de suporte por uma hora e meia.",
@@ -244,28 +262,29 @@ function App() {
     setAuthNotice("");
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const email = String(form.get("email") || "").trim();
+    const nome = String(form.get("username") || "").trim();
     const password = String(form.get("password") || "");
 
     try {
       if (modoCadastro) {
-        const fullName = String(form.get("full_name") || "").trim();
+        const email = emailInternoDoNome(nome);
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { data: { full_name: fullName } }
+          options: { data: { full_name: nome } }
         });
         if (error) throw error;
         formElement.reset();
         setModoCadastro(false);
         if (!data.session) {
-          setAuthNotice("Conta criada. Confirme o e-mail recebido e depois entre no sistema.");
+          setAuthNotice("A conta foi criada, mas a confirmação por e-mail ainda está ativa no Supabase. Desative-a para entrar sem e-mail.");
         } else {
           setAuthNotice("Conta criada com sucesso.");
         }
         return;
       }
 
+      const email = nome.includes("@") ? nome : emailInternoDoNome(nome);
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       formElement.reset();
@@ -417,18 +436,20 @@ function App() {
         <div id="modal-login" className="modal">
           <div className="modal-content" style={{ maxWidth: 400 }}>
             <h3><Ic nome={modoCadastro ? "fa-user-plus" : "fa-lock"} /> {modoCadastro ? "Criar Nova Conta" : "Entrar no Sistema"}</h3>
-            <p className="modal-desc">{modoCadastro ? "Use seu e-mail corporativo para criar uma conta." : "Informe seu e-mail e sua senha para acessar o painel."}</p>
+            <p className="modal-desc">{modoCadastro
+              ? "Crie um nome de usuário único e uma senha. Espaços viram pontos e acentos são removidos. Novos cadastros começam como Funcionário; recuperação de senha depende do administrador."
+              : "Entre com seu nome e senha. Contas antigas também podem usar o e-mail cadastrado."}</p>
             <form onSubmit={handleAuth}>
+              <div className="form-group">
+                <label htmlFor="auth-username">Nome de usuário</label>
+                <input id="auth-username" name="username" type="text" autoComplete="username" minLength="3" maxLength="32" required />
+              </div>
               {modoCadastro && (
                 <div className="form-group">
-                  <label htmlFor="auth-nome">Nome completo</label>
-                  <input id="auth-nome" name="full_name" type="text" autoComplete="name" required />
+                  <label htmlFor="auth-role">Cargo inicial</label>
+                  <input id="auth-role" type="text" value="Funcionário" readOnly />
                 </div>
               )}
-              <div className="form-group">
-                <label htmlFor="auth-email">E-mail</label>
-                <input id="auth-email" name="email" type="email" autoComplete="email" required />
-              </div>
               <div className="form-group">
                 <label htmlFor="auth-senha">Senha</label>
                 <input id="auth-senha" name="password" type="password" autoComplete={modoCadastro ? "new-password" : "current-password"} minLength="6" required />

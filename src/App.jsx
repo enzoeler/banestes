@@ -3,6 +3,7 @@ import { CARDS, JORNADA_MINUTOS } from "../cards.js";
 import { interpretarMensagem } from "../parser.js";
 import {
   addManualEntry,
+  createRoleInvite,
   deleteEntry,
   fetchProfile,
   fetchReports,
@@ -38,12 +39,6 @@ function emailInternoDoNome(nome) {
   return `${usuario}@${AUTH_ALIAS_DOMAIN}`;
 }
 
-const DEMOS = [
-  "Hoje passei 2 horas na reunião do Pix, depois fiquei 4 horas desenvolvendo a tela do aplicativo e no final do dia gastei 2 horas resolvendo o erro do suporte.",
-  "Fiz reunião do Pix por 1h30, desenvolvi o app por 5 horas e atendi chamado de suporte por uma hora e meia.",
-  "Fiquei 3 horas no suporte, 2h testando uma coisa e meia hora na reunião do Pix."
-];
-
 function dataLocalISO() {
   const hoje = new Date();
   const ajusteFuso = hoje.getTimezoneOffset() * 60000;
@@ -72,6 +67,8 @@ function App() {
   const [authError, setAuthError] = useState("");
   const [authNotice, setAuthNotice] = useState("");
   const [modoCadastro, setModoCadastro] = useState(false);
+  const [cargoCadastro, setCargoCadastro] = useState("funcionario");
+  const [codigoConviteCadastro, setCodigoConviteCadastro] = useState("");
   const [aba, setAba] = useState("tab-novo");
   const [dia, setDia] = useState(dataLocalISO);
   const [mensagem, setMensagem] = useState("");
@@ -80,6 +77,10 @@ function App() {
   const [reportLoading, setReportLoading] = useState(false);
   const [filtroMes, setFiltroMes] = useState("");
   const [modalJira, setModalJira] = useState(false);
+  const [modalConvites, setModalConvites] = useState(false);
+  const [cargoConvite, setCargoConvite] = useState("rh");
+  const [codigoConviteGerado, setCodigoConviteGerado] = useState("");
+  const [gerandoConvite, setGerandoConvite] = useState(false);
   const [configJira, setConfigJira] = useState({ url: "", email: "", token: "" });
   const [tokenConfigurado, setTokenConfigurado] = useState(false);
   const [gravando, setGravando] = useState(false);
@@ -264,18 +265,35 @@ function App() {
     const form = new FormData(formElement);
     const nome = String(form.get("username") || "").trim();
     const password = String(form.get("password") || "");
+    const cargo = String(form.get("role") || "funcionario");
+    const codigoConvite = String(form.get("role_invite_code") || "").trim();
 
     try {
       if (modoCadastro) {
+        if (!Object.prototype.hasOwnProperty.call(PERFIS, cargo)) {
+          throw new Error("Selecione um cargo válido.");
+        }
+        if (cargo !== "funcionario" && !codigoConvite) {
+          throw new Error("Informe o código de convite fornecido por um coordenador.");
+        }
+
         const email = emailInternoDoNome(nome);
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { data: { full_name: nome } }
+          options: {
+            data: {
+              full_name: nome,
+              requested_role: cargo,
+              role_invite_code: codigoConvite
+            }
+          }
         });
         if (error) throw error;
         formElement.reset();
         setModoCadastro(false);
+        setCargoCadastro("funcionario");
+        setCodigoConviteCadastro("");
         if (!data.session) {
           setAuthNotice("A conta foi criada, mas a confirmação por e-mail ainda está ativa no Supabase. Desative-a para entrar sem e-mail.");
         } else {
@@ -397,6 +415,20 @@ function App() {
     }
   }
 
+  async function gerarConviteCargo(event) {
+    event.preventDefault();
+    setGerandoConvite(true);
+    setCodigoConviteGerado("");
+    try {
+      const code = await createRoleInvite(cargoConvite);
+      setCodigoConviteGerado(code);
+    } catch (error) {
+      window.alert(`Erro ao criar convite: ${error.message}`);
+    } finally {
+      setGerandoConvite(false);
+    }
+  }
+
   function statusJornada(total) {
     if (total === JORNADA_MINUTOS) return { texto: "JORNADA COMPLETA OK", classe: "badge-success" };
     if (total < JORNADA_MINUTOS) return { texto: `ATENÇÃO: FALTAM ${fmtHoras(JORNADA_MINUTOS - total)}`, classe: "badge-warning" };
@@ -437,7 +469,7 @@ function App() {
           <div className="modal-content" style={{ maxWidth: 400 }}>
             <h3><Ic nome={modoCadastro ? "fa-user-plus" : "fa-lock"} /> {modoCadastro ? "Criar Nova Conta" : "Entrar no Sistema"}</h3>
             <p className="modal-desc">{modoCadastro
-              ? "Crie um nome de usuário único e uma senha. Espaços viram pontos e acentos são removidos. Novos cadastros começam como Funcionário; recuperação de senha depende do administrador."
+              ? "Crie um nome único e uma senha. RH e Coordenador exigem convite de um coordenador. Sem e-mail, a recuperação de senha depende do administrador."
               : "Entre com seu nome e senha. Contas antigas também podem usar o e-mail cadastrado."}</p>
             <form onSubmit={handleAuth}>
               <div className="form-group">
@@ -446,8 +478,35 @@ function App() {
               </div>
               {modoCadastro && (
                 <div className="form-group">
-                  <label htmlFor="auth-role">Cargo inicial</label>
-                  <input id="auth-role" type="text" value="Funcionário" readOnly />
+                  <label htmlFor="auth-role">Cargo</label>
+                  <select
+                    id="auth-role"
+                    name="role"
+                    value={cargoCadastro}
+                    onChange={(event) => {
+                      setCargoCadastro(event.target.value);
+                      setCodigoConviteCadastro("");
+                      setAuthError("");
+                    }}
+                  >
+                    <option value="funcionario">Funcionário</option>
+                    <option value="rh">RH</option>
+                    <option value="coordenador">Coordenador</option>
+                  </select>
+                </div>
+              )}
+              {modoCadastro && cargoCadastro !== "funcionario" && (
+                <div className="form-group">
+                  <label htmlFor="auth-role-invite">Código de convite</label>
+                  <input
+                    id="auth-role-invite"
+                    name="role_invite_code"
+                    type="text"
+                    value={codigoConviteCadastro}
+                    onChange={(event) => setCodigoConviteCadastro(event.target.value)}
+                    autoComplete="off"
+                    required
+                  />
                 </div>
               )}
               <div className="form-group">
@@ -460,6 +519,8 @@ function App() {
                 <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>{modoCadastro ? "Cadastrar" : "Entrar"}</button>
                 <button type="button" className="btn btn-secondary" style={{ width: "100%" }} onClick={() => {
                   setModoCadastro(!modoCadastro);
+                  setCargoCadastro("funcionario");
+                  setCodigoConviteCadastro("");
                   setAuthError("");
                   setAuthNotice("");
                 }}>
@@ -477,7 +538,16 @@ function App() {
               <p>Usuário: <strong style={{ color: "var(--primary-color)" }}>{profile.full_name} ({PERFIS[perfil] || perfil})</strong></p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              {perfil === "coordenador" && <button className="btn btn-secondary" onClick={abrirConfiguracaoJira}><Ic nome="fa-gear" /> Jira</button>}
+              {perfil === "coordenador" && (
+                <>
+                  <button className="btn btn-secondary" onClick={() => {
+                    setCargoConvite("rh");
+                    setCodigoConviteGerado("");
+                    setModalConvites(true);
+                  }}><Ic nome="fa-user-plus" /> Convites</button>
+                  <button className="btn btn-secondary" onClick={abrirConfiguracaoJira}><Ic nome="fa-gear" /> Jira</button>
+                </>
+              )}
               <button className="btn btn-secondary" onClick={sair}><Ic nome="fa-right-from-bracket" /> Sair</button>
             </div>
           </header>
@@ -533,11 +603,6 @@ function App() {
                   </div>
                   <div className="button-group">
                     <button type="submit" className="btn btn-primary"><Ic nome="fa-calculator" /> Interpretar e Processar</button>
-                    <button type="button" className="btn btn-secondary" onClick={() => {
-                      const demo = DEMOS[Math.floor(Math.random() * DEMOS.length)];
-                      setMensagem(demo);
-                      processarMensagem(demo, dia || dataLocalISO());
-                    }}><Ic nome="fa-flask" /> Carregar Demonstração</button>
                   </div>
                 </form>
               </div>
@@ -646,6 +711,41 @@ function App() {
                 </div>
               </div>
             </section>
+          )}
+
+          {modalConvites && (
+            <div className="modal">
+              <form className="modal-content" onSubmit={gerarConviteCargo}>
+                <h3><Ic nome="fa-user-plus" /> Criar convite de cargo</h3>
+                <p className="modal-desc">O código vale para um cadastro, expira em 7 dias e só concede o cargo selecionado.</p>
+                <div className="form-group">
+                  <label htmlFor="invite-role">Cargo do convite</label>
+                  <select
+                    id="invite-role"
+                    value={cargoConvite}
+                    onChange={(event) => {
+                      setCargoConvite(event.target.value);
+                      setCodigoConviteGerado("");
+                    }}
+                  >
+                    <option value="rh">RH</option>
+                    <option value="coordenador">Coordenador</option>
+                  </select>
+                </div>
+                {codigoConviteGerado && (
+                  <div className="form-group">
+                    <label htmlFor="generated-role-invite">Código para compartilhar</label>
+                    <input id="generated-role-invite" type="text" value={codigoConviteGerado} readOnly />
+                  </div>
+                )}
+                <div className="modal-actions">
+                  <button type="button" className="btn btn-secondary" onClick={() => setModalConvites(false)}>Fechar</button>
+                  <button type="submit" className="btn btn-primary" disabled={gerandoConvite}>
+                    {gerandoConvite ? "Gerando..." : "Gerar convite"}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
           {modalJira && (

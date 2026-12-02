@@ -1,0 +1,4 @@
+project_id = "apontamento-de-horas"
+
+[functions.jira]
+verify_jwt = true

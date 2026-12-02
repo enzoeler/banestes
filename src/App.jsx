@@ -1,7 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CARDS, JORNADA_MINUTOS } from "../cards.js";
 import { interpretarMensagem } from "../parser.js";
-import { ApontamentoService, Lancamento, enviarAoJira } from "../service.js";
+import {
+  addManualEntry,
+  deleteEntry,
+  fetchProfile,
+  fetchReports,
+  getJiraSettings,
+  saveDailyReport,
+  saveJiraSettings,
+  sendReportToJira,
+  updateEntry
+} from "./lib/api.js";
+import { supabase, supabaseConfigured } from "./lib/supabase.js";
 
 const PERFIS = {
   funcionario: "Funcionário",
@@ -10,9 +21,9 @@ const PERFIS = {
 };
 
 const DEMOS = [
-  { colab: "Ana", msg: "Hoje passei 2 horas na reunião do Pix, depois fiquei 4 horas desenvolvendo a tela do aplicativo e no final do dia gastei 2 horas resolvendo o erro do suporte." },
-  { colab: "Bruno", msg: "Fiz reunião do Pix por 1h30, desenvolvi o app por 5 horas e atendi chamado de suporte por uma hora e meia." },
-  { colab: "Carla", msg: "Fiquei 3 horas no suporte, 2h testando uma coisa e meia hora na reunião do Pix." }
+  "Hoje passei 2 horas na reunião do Pix, depois fiquei 4 horas desenvolvendo a tela do aplicativo e no final do dia gastei 2 horas resolvendo o erro do suporte.",
+  "Fiz reunião do Pix por 1h30, desenvolvi o app por 5 horas e atendi chamado de suporte por uma hora e meia.",
+  "Fiquei 3 horas no suporte, 2h testando uma coisa e meia hora na reunião do Pix."
 ];
 
 function dataLocalISO() {
@@ -26,26 +37,9 @@ function fmtHoras(minutos) {
 }
 
 function fmtMesAno(mesAno) {
-  if (!mesAno) return "";
   const [ano, mes] = mesAno.split("-");
   const meses = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
   return `${meses[parseInt(mes, 10) - 1] || mes}/${ano}`;
-}
-
-function obterUsuarios() {
-  const salvo = localStorage.getItem("usuarios_sistema");
-  if (salvo) {
-    try {
-      return JSON.parse(salvo);
-    } catch (error) {
-      console.error("Erro ao carregar usuários cadastrados:", error);
-    }
-  }
-  const inicial = {
-    admin: { senha: "123", perfil: "coordenador", nome: "Administrador" }
-  };
-  localStorage.setItem("usuarios_sistema", JSON.stringify(inicial));
-  return inicial;
 }
 
 function Ic({ nome, ...props }) {
@@ -53,23 +47,25 @@ function Ic({ nome, ...props }) {
 }
 
 function App() {
-  const serviceRef = useRef(null);
-  if (!serviceRef.current) serviceRef.current = new ApontamentoService();
-  const service = serviceRef.current;
-
-  const [usuarios, setUsuarios] = useState(obterUsuarios);
-  const [usuario, setUsuario] = useState(() => localStorage.getItem("sessao_usuario") || "");
+  const [session, setSession] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [modoCadastro, setModoCadastro] = useState(false);
   const [aba, setAba] = useState("tab-novo");
-  const [colaborador, setColaborador] = useState("");
   const [dia, setDia] = useState(dataLocalISO);
   const [mensagem, setMensagem] = useState("");
-  const [registroAtual, setRegistroAtual] = useState(null);
+  const [reports, setReports] = useState([]);
+  const [selectedReportId, setSelectedReportId] = useState("");
+  const [reportLoading, setReportLoading] = useState(false);
   const [filtroMes, setFiltroMes] = useState("");
-  const [versao, setVersao] = useState(0);
   const [modalJira, setModalJira] = useState(false);
   const [configJira, setConfigJira] = useState({ url: "", email: "", token: "" });
+  const [tokenConfigurado, setTokenConfigurado] = useState(false);
   const [gravando, setGravando] = useState(false);
+  const [enviandoJira, setEnviandoJira] = useState(false);
   const recognitionRef = useRef(null);
   const mensagemRef = useRef(mensagem);
 
@@ -77,23 +73,73 @@ function App() {
     mensagemRef.current = mensagem;
   }, [mensagem]);
 
-  const perfil = usuario && usuarios[usuario] ? usuarios[usuario].perfil : "";
-  const abasPermitidas = perfil === "rh"
-    ? ["tab-relatorio"]
-    : perfil === "coordenador"
-      ? ["tab-novo", "tab-validacao", "tab-relatorio"]
-      : ["tab-novo", "tab-validacao"];
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (active) {
+        setSession(nextSession);
+        setAuthError("");
+      }
+    });
+
+    supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setAuthError(error.message);
+        setSession(data.session);
+        setAuthLoading(false);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setAuthError(error.message);
+        setAuthLoading(false);
+      });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
-    if (usuario && !usuarios[usuario]) {
-      localStorage.removeItem("sessao_usuario");
-      setUsuario("");
+    if (!session?.user) {
+      setProfile(null);
+      setProfileLoading(false);
+      setReports([]);
+      setSelectedReportId("");
+      return undefined;
     }
-  }, [usuario, usuarios]);
+
+    let active = true;
+    setProfileLoading(true);
+    fetchProfile(session.user.id)
+      .then((data) => {
+        if (active) setProfile(data);
+      })
+      .catch((error) => {
+        if (active) {
+          setProfile(null);
+          setAuthError(`Não foi possível carregar seu perfil: ${error.message}`);
+        }
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) return undefined;
+
     const reconhecimento = new SpeechRecognition();
     reconhecimento.lang = "pt-BR";
     reconhecimento.interimResults = false;
@@ -113,6 +159,7 @@ function App() {
       }
     };
     recognitionRef.current = reconhecimento;
+
     return () => {
       reconhecimento.onresult = null;
       reconhecimento.onerror = null;
@@ -120,95 +167,215 @@ function App() {
     };
   }, []);
 
-  function atualizarRegistro(registro) {
-    service.salvarNoLocalStorage();
-    setRegistroAtual(registro);
-    setVersao((atual) => atual + 1);
+  const perfil = profile?.role || "";
+  const abasPermitidas = perfil === "rh"
+    ? ["tab-relatorio"]
+    : perfil === "coordenador"
+      ? ["tab-novo", "tab-validacao", "tab-relatorio"]
+      : ["tab-novo", "tab-validacao"];
+
+  useEffect(() => {
+    if (!profile) return undefined;
+    setAba(profile.role === "rh" ? "tab-relatorio" : "tab-novo");
+    let active = true;
+    setReportLoading(true);
+    fetchReports()
+      .then((data) => {
+        if (!active) return;
+        setReports(data);
+        setSelectedReportId(data[0]?.id || "");
+      })
+      .catch((error) => {
+        if (active) window.alert(`Erro ao carregar apontamentos: ${error.message}`);
+      })
+      .finally(() => {
+        if (active) setReportLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile?.id]);
+
+  const registroAtual = reports.find((report) => report.id === selectedReportId) || null;
+  const entries = registroAtual?.entries || [];
+  const totalMinutos = entries.reduce((total, entry) => total + Number(entry.minutes || 0), 0);
+  const semIdentificados = entries.some((entry) => !entry.jira_issue_key);
+
+  const dadosMensais = useMemo(() => {
+    const agrupado = new Map();
+    for (const report of reports) {
+      const mesAno = report.work_date.slice(0, 7);
+      if (filtroMes && mesAno !== filtroMes) continue;
+      const key = `${mesAno}_${report.employee_name}`;
+      if (!agrupado.has(key)) {
+        agrupado.set(key, {
+          mesAno,
+          colaborador: report.employee_name,
+          dias: 0,
+          totalMinutos: 0
+        });
+      }
+      const item = agrupado.get(key);
+      item.dias += 1;
+      item.totalMinutos += (report.entries || []).reduce((total, entry) => total + Number(entry.minutes || 0), 0);
+    }
+    return [...agrupado.values()].sort((a, b) => {
+      if (a.mesAno !== b.mesAno) return b.mesAno.localeCompare(a.mesAno);
+      return a.colaborador.localeCompare(b.colaborador);
+    });
+  }, [reports, filtroMes]);
+
+  async function recarregarRelatorios(preferredId = selectedReportId) {
+    const data = await fetchReports();
+    setReports(data);
+    setSelectedReportId(data.some((report) => report.id === preferredId)
+      ? preferredId
+      : data[0]?.id || "");
+    return data;
   }
 
   function trocarAba(idAba) {
     if (abasPermitidas.includes(idAba)) setAba(idAba);
   }
 
-  function processarMensagem(nome, texto, data) {
-    let registro = service.obterRegistro(nome, data);
-    if (!registro) {
-      registro = service.receberMensagem(nome, texto, data);
-    } else {
-      interpretarMensagem(texto).forEach((lancamento) => {
-        registro.lancamentos.push(new Lancamento(lancamento.minutos, lancamento.trecho, lancamento.card));
-      });
-      service.salvarNoLocalStorage();
-    }
-    setRegistroAtual(registro);
-    setVersao((atual) => atual + 1);
-    trocarAba("tab-validacao");
-  }
-
-  function handleAuth(event) {
+  async function handleAuth(event) {
     event.preventDefault();
-    const dados = new FormData(event.currentTarget);
-    const nomeUsuario = String(dados.get("usuario") || "").trim().toLowerCase();
-    const senha = String(dados.get("senha") || "").trim();
+    setAuthError("");
+    setAuthNotice("");
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const email = String(form.get("email") || "").trim();
+    const password = String(form.get("password") || "");
 
-    if (modoCadastro) {
-      if (usuarios[nomeUsuario]) {
-        window.alert("Este nome de usuário já existe. Escolha outro.");
+    try {
+      if (modoCadastro) {
+        const fullName = String(form.get("full_name") || "").trim();
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName } }
+        });
+        if (error) throw error;
+        formElement.reset();
+        setModoCadastro(false);
+        if (!data.session) {
+          setAuthNotice("Conta criada. Confirme o e-mail recebido e depois entre no sistema.");
+        } else {
+          setAuthNotice("Conta criada com sucesso.");
+        }
         return;
       }
-      const novoUsuario = {
-        senha,
-        perfil: String(dados.get("perfil") || "funcionario"),
-        nome: nomeUsuario.charAt(0).toUpperCase() + nomeUsuario.slice(1)
-      };
-      const atualizados = { ...usuarios, [nomeUsuario]: novoUsuario };
-      localStorage.setItem("usuarios_sistema", JSON.stringify(atualizados));
-      setUsuarios(atualizados);
-      window.alert("Conta criada com sucesso! Faça login para continuar.");
-      setModoCadastro(false);
-      event.currentTarget.reset();
+
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      formElement.reset();
+    } catch (error) {
+      setAuthError(error.message);
+    }
+  }
+
+  async function sair() {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      window.alert(`Não foi possível sair: ${error.message}`);
       return;
     }
+    setProfile(null);
+  }
 
-    if (usuarios[nomeUsuario] && usuarios[nomeUsuario].senha === senha) {
-      localStorage.setItem("sessao_usuario", nomeUsuario);
-      setUsuario(nomeUsuario);
-      const perfilAtual = usuarios[nomeUsuario].perfil;
-      setAba(perfilAtual === "rh" ? "tab-relatorio" : "tab-novo");
-      event.currentTarget.reset();
-    } else {
-      window.alert("Usuário ou senha incorretos.");
+  async function processarMensagem(texto, data) {
+    const lancamentos = interpretarMensagem(texto);
+    if (!lancamentos.length) {
+      window.alert("Não encontrei durações no relato. Inclua o tempo gasto em cada atividade e tente novamente.");
+      return;
+    }
+    try {
+      const reportId = await saveDailyReport(data, lancamentos);
+      await recarregarRelatorios(reportId);
+      setAba("tab-validacao");
+    } catch (error) {
+      window.alert(`Erro ao salvar o apontamento: ${error.message}`);
     }
   }
 
-  function confirmarJira() {
+  function atualizarEntradaLocal(entryId, patch) {
+    setReports((current) => current.map((report) => report.id !== selectedReportId
+      ? report
+      : {
+        ...report,
+        entries: report.entries.map((entry) => entry.id === entryId ? { ...entry, ...patch } : entry)
+      }));
+  }
+
+  async function persistirEntrada(entryId, patch) {
+    try {
+      await updateEntry(entryId, patch);
+    } catch (error) {
+      window.alert(`Erro ao salvar o lançamento: ${error.message}`);
+      try {
+        await recarregarRelatorios(selectedReportId);
+      } catch (reloadError) {
+        window.alert(`Erro ao recarregar os apontamentos: ${reloadError.message}`);
+      }
+    }
+  }
+
+  async function adicionarLancamento() {
     if (!registroAtual) return;
-    const config = {
-      url: localStorage.getItem("jira_url") || "",
-      email: localStorage.getItem("jira_email") || "",
-      token: localStorage.getItem("jira_token") || ""
-    };
-    enviarAoJira(registroAtual, config)
-      .then((logs) => window.alert(`Operação realizada com sucesso:\n\n${logs.join("\n")}`))
-      .catch((error) => window.alert(`Erro ao enviar: ${error.message}`));
+    try {
+      await addManualEntry(registroAtual.id, CARDS[0].chave);
+      await recarregarRelatorios(registroAtual.id);
+    } catch (error) {
+      window.alert(`Erro ao adicionar lançamento: ${error.message}`);
+    }
   }
 
-  function salvarConfiguracaoJira(event) {
+  async function removerLancamento(entryId) {
+    try {
+      await deleteEntry(entryId);
+      await recarregarRelatorios(registroAtual.id);
+    } catch (error) {
+      window.alert(`Erro ao remover lançamento: ${error.message}`);
+    }
+  }
+
+  async function confirmarJira() {
+    if (!registroAtual) return;
+    setEnviandoJira(true);
+    try {
+      const result = await sendReportToJira(registroAtual.id);
+      window.alert(`Apontamentos enviados ao Jira:\n\n${result.logs.join("\n")}`);
+    } catch (error) {
+      window.alert(`Erro ao enviar ao Jira: ${error.message}`);
+    } finally {
+      setEnviandoJira(false);
+    }
+  }
+
+  async function abrirConfiguracaoJira() {
+    try {
+      const settings = await getJiraSettings();
+      setConfigJira({ url: settings.url, email: settings.email, token: "" });
+      setTokenConfigurado(settings.tokenConfigured);
+      setModalJira(true);
+    } catch (error) {
+      window.alert(`Erro ao carregar configurações Jira: ${error.message}`);
+    }
+  }
+
+  async function salvarConfiguracaoJira(event) {
     event.preventDefault();
-    localStorage.setItem("jira_url", configJira.url.trim());
-    localStorage.setItem("jira_email", configJira.email.trim());
-    localStorage.setItem("jira_token", configJira.token.trim());
-    setModalJira(false);
-    window.alert("Configurações salvas com sucesso!");
-  }
-
-  function abrirConfiguracaoJira() {
-    setConfigJira({
-      url: localStorage.getItem("jira_url") || "",
-      email: localStorage.getItem("jira_email") || "",
-      token: localStorage.getItem("jira_token") || ""
-    });
-    setModalJira(true);
+    try {
+      await saveJiraSettings({
+        url: configJira.url.trim(),
+        email: configJira.email.trim(),
+        token: configJira.token.trim()
+      });
+      setModalJira(false);
+      window.alert("Configurações do Jira salvas no servidor.");
+    } catch (error) {
+      window.alert(`Erro ao salvar configurações: ${error.message}`);
+    }
   }
 
   function statusJornada(total) {
@@ -217,40 +384,64 @@ function App() {
     return { texto: `ATENÇÃO: EXCEDE EM ${fmtHoras(total - JORNADA_MINUTOS)}`, classe: "badge-danger" };
   }
 
-  const dadosMensais = useMemo(() => service.consolidadoMensal(filtroMes), [service, filtroMes, versao]);
-  const totalMinutos = registroAtual ? registroAtual.totalMinutos : 0;
-  const status = statusJornada(totalMinutos);
-  const semIdentificados = Boolean(registroAtual && registroAtual.naoIdentificados.length);
+  if (!supabaseConfigured) {
+    return (
+      <div className="app-container">
+        <div className="card">
+          <h2><Ic nome="fa-triangle-exclamation" /> Supabase não configurado</h2>
+          <p>Configure <code>VITE_SUPABASE_URL</code> e <code>VITE_SUPABASE_ANON_KEY</code> no arquivo local <code>.env.local</code> e nas variáveis de ambiente da Vercel.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (authLoading || profileLoading) {
+    return <div className="app-container"><div className="card">Conectando ao Supabase...</div></div>;
+  }
+
+  if (session && !profile) {
+    return (
+      <div className="app-container">
+        <div className="card">
+          <h2>Não foi possível carregar seu perfil</h2>
+          <p>{authError || "O perfil ainda não foi criado. Verifique a migração do banco de dados."}</p>
+          <button type="button" className="btn btn-secondary" onClick={sair}>Sair</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
-      {!usuario || !usuarios[usuario] ? (
+      {!session ? (
         <div id="modal-login" className="modal">
           <div className="modal-content" style={{ maxWidth: 400 }}>
             <h3><Ic nome={modoCadastro ? "fa-user-plus" : "fa-lock"} /> {modoCadastro ? "Criar Nova Conta" : "Entrar no Sistema"}</h3>
-            <p className="modal-desc">{modoCadastro ? "Preencha os dados abaixo para registrar sua conta." : "Informe suas credenciais para acessar o painel."}</p>
+            <p className="modal-desc">{modoCadastro ? "Use seu e-mail corporativo para criar uma conta." : "Informe seu e-mail e sua senha para acessar o painel."}</p>
             <form onSubmit={handleAuth}>
+              {modoCadastro && (
+                <div className="form-group">
+                  <label htmlFor="auth-nome">Nome completo</label>
+                  <input id="auth-nome" name="full_name" type="text" autoComplete="name" required />
+                </div>
+              )}
               <div className="form-group">
-                <label htmlFor="auth-usuario">Nome de Usuário</label>
-                <input id="auth-usuario" name="usuario" type="text" placeholder="Ex: ana.silva" required />
+                <label htmlFor="auth-email">E-mail</label>
+                <input id="auth-email" name="email" type="email" autoComplete="email" required />
               </div>
               <div className="form-group">
                 <label htmlFor="auth-senha">Senha</label>
-                <input id="auth-senha" name="senha" type="password" placeholder="******" required />
+                <input id="auth-senha" name="password" type="password" autoComplete={modoCadastro ? "new-password" : "current-password"} minLength="6" required />
               </div>
-              {modoCadastro && (
-                <div className="form-group">
-                  <label htmlFor="auth-perfil">Perfil de Acesso</label>
-                  <select id="auth-perfil" name="perfil" defaultValue="funcionario">
-                    <option value="funcionario">Funcionário</option>
-                    <option value="rh">RH</option>
-                    <option value="coordenador">Coordenador</option>
-                  </select>
-                </div>
-              )}
+              {authError && <div className="alert alert-warning" role="alert">{authError}</div>}
+              {authNotice && <div className="alert alert-warning" role="status">{authNotice}</div>}
               <div className="button-group" style={{ marginTop: 16, flexDirection: "column", gap: 8 }}>
                 <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>{modoCadastro ? "Cadastrar" : "Entrar"}</button>
-                <button type="button" className="btn btn-secondary" style={{ width: "100%" }} onClick={() => setModoCadastro(!modoCadastro)}>
+                <button type="button" className="btn btn-secondary" style={{ width: "100%" }} onClick={() => {
+                  setModoCadastro(!modoCadastro);
+                  setAuthError("");
+                  setAuthNotice("");
+                }}>
                   {modoCadastro ? "Já tem conta? Faça login" : "Não tem conta? Cadastre-se"}
                 </button>
               </div>
@@ -262,13 +453,11 @@ function App() {
           <header className="app-header">
             <div className="header-title">
               <h1><Ic nome="fa-clock-rotate-left" /> Sistema de Apontamento de Horas</h1>
-              <p>Usuário: <strong style={{ color: "var(--primary-color)" }}>{usuarios[usuario].nome} ({PERFIS[perfil] || perfil.toUpperCase()})</strong></p>
+              <p>Usuário: <strong style={{ color: "var(--primary-color)" }}>{profile.full_name} ({PERFIS[perfil] || perfil})</strong></p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               {perfil === "coordenador" && <button className="btn btn-secondary" onClick={abrirConfiguracaoJira}><Ic nome="fa-gear" /> Jira</button>}
-              <button className="btn btn-secondary" onClick={() => { localStorage.removeItem("sessao_usuario"); setUsuario(""); }}>
-                <Ic nome="fa-right-from-bracket" /> Sair
-              </button>
+              <button className="btn btn-secondary" onClick={sair}><Ic nome="fa-right-from-bracket" /> Sair</button>
             </div>
           </header>
 
@@ -290,12 +479,12 @@ function App() {
                 <h2><Ic nome="fa-comment-dots" /> Inserir Relato do Colaborador</h2>
                 <form onSubmit={(event) => {
                   event.preventDefault();
-                  if (colaborador.trim() && mensagem.trim() && dia) processarMensagem(colaborador.trim(), mensagem.trim(), dia);
+                  if (mensagem.trim() && dia) processarMensagem(mensagem.trim(), dia);
                 }}>
                   <div className="form-row">
                     <div className="form-group">
-                      <label htmlFor="colaborador">Colaborador</label>
-                      <input id="colaborador" type="text" placeholder="Ex: Ana, Bruno, Carla..." value={colaborador} onChange={(event) => setColaborador(event.target.value)} required />
+                      <label>Colaborador</label>
+                      <input type="text" value={profile.full_name} readOnly />
                     </div>
                     <div className="form-group">
                       <label htmlFor="dia">Data do Apontamento</label>
@@ -319,15 +508,14 @@ function App() {
                         </button>
                       )}
                     </div>
-                    <textarea id="mensagem" rows="6" placeholder="Ex: Hoje passei 2 horas na reunião do Pix, depois fiquei 4 horas desenvolvendo a tela do aplicativo e no final do dia gastei 2 horas resolvendo o erro do suporte." value={mensagem} onChange={(event) => setMensagem(event.target.value)} required />
+                    <textarea id="mensagem" rows="6" placeholder="Ex: Hoje passei 2 horas na reunião do Pix e depois fiquei 4 horas desenvolvendo o aplicativo." value={mensagem} onChange={(event) => setMensagem(event.target.value)} required />
                   </div>
                   <div className="button-group">
                     <button type="submit" className="btn btn-primary"><Ic nome="fa-calculator" /> Interpretar e Processar</button>
                     <button type="button" className="btn btn-secondary" onClick={() => {
                       const demo = DEMOS[Math.floor(Math.random() * DEMOS.length)];
-                      setColaborador(demo.colab);
-                      setMensagem(demo.msg);
-                      processarMensagem(demo.colab, demo.msg, dia || dataLocalISO());
+                      setMensagem(demo);
+                      processarMensagem(demo, dia || dataLocalISO());
                     }}><Ic nome="fa-flask" /> Carregar Demonstração</button>
                   </div>
                 </form>
@@ -339,56 +527,67 @@ function App() {
             <section id="tab-validacao" className="tab-content active">
               <div className="card">
                 <h2><Ic nome="fa-list-check" /> Validação Diária e Ajustes</h2>
-                {!registroAtual || registroAtual.lancamentos.length === 0 ? (
+                {reports.length > 1 && (
+                  <div className="form-group">
+                    <label htmlFor="registro-validacao">Selecionar apontamento</label>
+                    <select id="registro-validacao" value={selectedReportId} onChange={(event) => setSelectedReportId(event.target.value)}>
+                      {reports.map((report) => (
+                        <option key={report.id} value={report.id}>
+                          {report.work_date.split("-").reverse().join("/")} — {report.employee_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {reportLoading ? (
+                  <div className="placeholder">Carregando apontamentos...</div>
+                ) : !registroAtual || entries.length === 0 ? (
                   <div className="placeholder"><Ic nome="fa-file-invoice fa-3x" /><p>Nenhum relato processado ainda. Vá na aba "Novo Relato" para começar.</p></div>
                 ) : (
                   <div id="validacao-conteudo">
                     <div className="info-header">
-                      <p><strong>Colaborador:</strong> {registroAtual.colaborador}</p>
-                      <p><strong>Data:</strong> {registroAtual.dia.split("-").reverse().join("/")}</p>
+                      <p><strong>Colaborador:</strong> {registroAtual.employee_name}</p>
+                      <p><strong>Data:</strong> {registroAtual.work_date.split("-").reverse().join("/")}</p>
                     </div>
                     <div className="table-container">
                       <table className="table-apontamentos">
                         <thead><tr><th>Trecho Identificado</th><th>Card Jira Associado</th><th>Duração (Minutos / Horas)</th><th>Ações</th></tr></thead>
                         <tbody>
-                          {registroAtual.lancamentos.map((lancamento, index) => (
-                            <tr key={`${index}-${lancamento.trecho}`}>
-                              <td><input aria-label="Trecho identificado" type="text" value={lancamento.trecho} style={{ width: "100%" }} onChange={(event) => {
-                                registroAtual.lancamentos[index].trecho = event.target.value;
-                                atualizarRegistro(registroAtual);
-                              }} /></td>
-                              <td><select aria-label="Card Jira associado" value={lancamento.card ? lancamento.card.chave : ""} onChange={(event) => {
-                                registroAtual.lancamentos[index].card = CARDS.find((card) => card.chave === event.target.value) || null;
-                                atualizarRegistro(registroAtual);
+                          {entries.map((entry) => (
+                            <tr key={entry.id}>
+                              <td><input aria-label="Trecho identificado" type="text" value={entry.description} style={{ width: "100%" }} onChange={(event) => atualizarEntradaLocal(entry.id, { description: event.target.value })} onBlur={(event) => persistirEntrada(entry.id, { description: event.target.value })} /></td>
+                              <td><select aria-label="Card Jira associado" value={entry.jira_issue_key || ""} onChange={(event) => {
+                                const key = event.target.value || null;
+                                atualizarEntradaLocal(entry.id, { jira_issue_key: key });
+                                persistirEntrada(entry.id, { jira_issue_key: key });
                               }}>
                                 <option value="">-- Não Identificado --</option>
                                 {CARDS.map((card) => <option key={card.chave} value={card.chave}>Card {card.chave} - {card.nome}</option>)}
                               </select></td>
-                              <td><input aria-label="Duração em minutos" type="number" min="5" step="5" value={lancamento.minutos} style={{ width: 90 }} onChange={(event) => {
-                                registroAtual.lancamentos[index].minutos = parseInt(event.target.value || 0, 10);
-                                atualizarRegistro(registroAtual);
+                              <td><input aria-label="Duração em minutos" type="number" min="5" step="5" value={entry.minutes} style={{ width: 90 }} onChange={(event) => atualizarEntradaLocal(entry.id, { minutes: Number(event.target.value) || 0 })} onBlur={(event) => {
+                                const minutes = parseInt(event.target.value || "0", 10);
+                                if (minutes < 1) {
+                                  window.alert("A duração deve ser maior que zero.");
+                                  recarregarRelatorios(registroAtual.id).catch((error) => window.alert(error.message));
+                                  return;
+                                }
+                                persistirEntrada(entry.id, { minutes });
                               }} /> min</td>
-                              <td><button type="button" className="btn-danger-icon" aria-label="Remover lançamento" onClick={() => {
-                                registroAtual.lancamentos.splice(index, 1);
-                                atualizarRegistro(registroAtual);
-                              }}><Ic nome="fa-trash" /></button></td>
+                              <td><button type="button" className="btn-danger-icon" aria-label="Remover lançamento" onClick={() => removerLancamento(entry.id)}><Ic nome="fa-trash" /></button></td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                    <button type="button" className="btn btn-secondary" style={{ marginBottom: 16 }} onClick={() => {
-                      registroAtual.lancamentos.push(new Lancamento(60, "Atividade extra", CARDS[0]));
-                      atualizarRegistro(registroAtual);
-                    }}><Ic nome="fa-plus" /> Adicionar Lançamento Manual</button>
+                    <button type="button" className="btn btn-secondary" style={{ marginBottom: 16 }} onClick={adicionarLancamento}><Ic nome="fa-plus" /> Adicionar Lançamento Manual</button>
                     <div className="status-box">
                       <span>TOTAL DO DIA: <strong>{fmtHoras(totalMinutos)}</strong> / 8.0h</span>
-                      <div className={`badge ${status.classe}`}>{status.texto}</div>
+                      <div className={`badge ${statusJornada(totalMinutos).classe}`}>{statusJornada(totalMinutos).texto}</div>
                     </div>
                     {semIdentificados && <div className="alert alert-warning"><Ic nome="fa-triangle-exclamation" /> <span>Existem lançamentos não identificados. Atribua um card válido para prosseguir.</span></div>}
                     <div className="button-group right-align">
-                      <button type="button" className="btn btn-success" disabled={semIdentificados} style={{ opacity: semIdentificados ? 0.6 : 1 }} onClick={confirmarJira}>
-                        <i className="fa-brands fa-jira" aria-hidden="true" /> Confirmar e Enviar ao Jira
+                      <button type="button" className="btn btn-success" disabled={semIdentificados || enviandoJira} style={{ opacity: semIdentificados || enviandoJira ? 0.6 : 1 }} onClick={confirmarJira}>
+                        <i className="fa-brands fa-jira" aria-hidden="true" /> {enviandoJira ? "Enviando..." : "Confirmar e Enviar ao Jira"}
                       </button>
                     </div>
                   </div>
@@ -432,18 +631,18 @@ function App() {
             <div className="modal">
               <form className="modal-content" onSubmit={salvarConfiguracaoJira}>
                 <h3><Ic nome="fa-gear" /> Configurações da API do Jira</h3>
-                <p className="modal-desc">Configure sua instância corporativa ou deixe em branco para operar em modo de simulação segura.</p>
+                <p className="modal-desc">As credenciais ficam no servidor Supabase e não são retornadas ao navegador.</p>
                 <div className="form-group">
                   <label htmlFor="jira-url">URL Base do Jira</label>
-                  <input id="jira-url" type="url" placeholder="https://sua-empresa.atlassian.net" value={configJira.url} onChange={(event) => setConfigJira({ ...configJira, url: event.target.value })} />
+                  <input id="jira-url" type="url" placeholder="https://sua-empresa.atlassian.net" value={configJira.url} onChange={(event) => setConfigJira({ ...configJira, url: event.target.value })} required />
                 </div>
                 <div className="form-group">
                   <label htmlFor="jira-email">E-mail de Acesso</label>
-                  <input id="jira-email" type="email" placeholder="seu-email@empresa.com" value={configJira.email} onChange={(event) => setConfigJira({ ...configJira, email: event.target.value })} />
+                  <input id="jira-email" type="email" placeholder="seu-email@empresa.com" value={configJira.email} onChange={(event) => setConfigJira({ ...configJira, email: event.target.value })} required />
                 </div>
                 <div className="form-group">
                   <label htmlFor="jira-token">Token de API</label>
-                  <input id="jira-token" type="password" placeholder="Token gerado na Atlassian" value={configJira.token} onChange={(event) => setConfigJira({ ...configJira, token: event.target.value })} />
+                  <input id="jira-token" type="password" placeholder={tokenConfigurado ? "Já configurado; em branco para manter" : "Token gerado na Atlassian"} value={configJira.token} onChange={(event) => setConfigJira({ ...configJira, token: event.target.value })} required={!tokenConfigurado} />
                 </div>
                 <div className="modal-actions">
                   <button type="button" className="btn btn-secondary" onClick={() => setModalJira(false)}>Cancelar</button>

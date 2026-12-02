@@ -32,7 +32,7 @@ export async function saveDailyReport(workDate, entries) {
   const { data, error } = await supabase.rpc("save_daily_report", {
     p_work_date: workDate,
     p_entries: entries.map((entry) => ({
-      minutes: entry.minutes,
+      minutes: entry.minutos,
       description: entry.trecho,
       jira_issue_key: entry.card?.chave || null
     }))

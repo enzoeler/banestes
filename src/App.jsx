@@ -38,12 +38,6 @@ function emailInternoDoNome(nome) {
   return `${usuario}@${AUTH_ALIAS_DOMAIN}`;
 }
 
-const DEMOS = [
-  "Hoje passei 2 horas na reunião do Pix, depois fiquei 4 horas desenvolvendo a tela do aplicativo e no final do dia gastei 2 horas resolvendo o erro do suporte.",
-  "Fiz reunião do Pix por 1h30, desenvolvi o app por 5 horas e atendi chamado de suporte por uma hora e meia.",
-  "Fiquei 3 horas no suporte, 2h testando uma coisa e meia hora na reunião do Pix."
-];
-
 function dataLocalISO() {
   const hoje = new Date();
   const ajusteFuso = hoje.getTimezoneOffset() * 60000;
@@ -533,11 +527,6 @@ function App() {
                   </div>
                   <div className="button-group">
                     <button type="submit" className="btn btn-primary"><Ic nome="fa-calculator" /> Interpretar e Processar</button>
-                    <button type="button" className="btn btn-secondary" onClick={() => {
-                      const demo = DEMOS[Math.floor(Math.random() * DEMOS.length)];
-                      setMensagem(demo);
-                      processarMensagem(demo, dia || dataLocalISO());
-                    }}><Ic nome="fa-flask" /> Carregar Demonstração</button>
                   </div>
                 </form>
               </div>

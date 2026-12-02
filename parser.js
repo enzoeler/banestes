@@ -1,3 +1,5 @@
+import { CARDS } from "./cards.js";
+
 function normalizar(texto) {
   return texto
     .normalize("NFKD")
@@ -87,7 +89,7 @@ function limitesDasOracoes(texto, duracoes) {
   return oracoes;
 }
 
-function interpretarMensagem(mensagem) {
+export function interpretarMensagem(mensagem) {
   const texto = normalizar(mensagem);
   
   const duracoes = [];

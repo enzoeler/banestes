@@ -1,21 +1,23 @@
-# banestes
+# Sistema de Apontamento de Horas
 
-# ⏱️ Sistema de Apontamento de Horas por Relato Livre
+Aplicacao React para transformar relatos diarios em lancamentos de horas, revisar e classificar atividades, consolidar relatorios e enviar worklogs ao Jira.
 
-Sistema web interativo para conversão automática de relatos diários de colaboradores em lançamentos estruturados de horas, com validação diária, edição dinâmica e integração com o **Jira Worklog**.
+## Executar localmente
 
-O projeto replica e expande a inteligência de um script Python em uma interface web moderna, modular e 100% em português.
+Requer Node.js e npm.
 
----
+```bash
+npm install
+npm run dev
+```
 
-## 📂 Estrutura de Arquivos
+Para gerar a versao de producao, execute `npm run build`.
 
-O projeto é dividido em arquivos modulares para facilitar a manutenção e organização:
+## Estrutura
 
-```text
-├── index.html        # Estrutura principal da página, abas e modais
-├── styles.css        # Folha de estilos unificada (Design System corporativo)
-├── cards.js          # Cadastro de cards do Jira e palavras-chave
-├── parser.js         # Motor de expressões regulares (Regex) e interpretação de texto
-├── service.js        # Modelos de dados, controle de registros e API do Jira
-└── app.js            # Controlador da interface, navegação por abas e reatividade
+- `src/App.jsx`: interface React, autenticacao e fluxos da aplicacao.
+- `src/main.jsx`: inicializacao do React.
+- `styles.css`: estilos da interface.
+- `cards.js`, `parser.js` e `service.js`: catalogo de cards, interpretacao de relatos e persistencia/integracao Jira.
+
+As contas, configuracoes do Jira e apontamentos continuam armazenados no `localStorage` do navegador. A conta inicial e `admin`, senha `123`.

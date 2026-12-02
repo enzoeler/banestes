@@ -1,4 +1,7 @@
-class Lancamento {
+import { CARDS, Card } from "./cards.js";
+import { interpretarMensagem } from "./parser.js";
+
+export class Lancamento {
   constructor(minutos, trecho, card) {
     this.minutos = minutos;
     this.trecho = trecho;
@@ -6,7 +9,7 @@ class Lancamento {
   }
 }
 
-class RegistroDiario {
+export class RegistroDiario {
   constructor(colaborador, dia, lancamentos = []) {
     this.colaborador = colaborador;
     this.dia = dia;
@@ -31,7 +34,7 @@ class RegistroDiario {
   }
 }
 
-class ApontamentoService {
+export class ApontamentoService {
   constructor() {
     this.registros = new Map();
     this.carregarDoLocalStorage();
@@ -130,7 +133,7 @@ class ApontamentoService {
   }
 }
 
-async function enviarAoJira(registro, config) {
+export async function enviarAoJira(registro, config) {
   if (registro.naoIdentificados.length > 0) {
     throw new Error("Há lançamentos não identificados; revise antes de enviar.");
   }

@@ -1,15 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { CARDS, JORNADA_MINUTOS } from "../cards.js";
+import { JORNADA_MINUTOS } from "../cards.js";
 import { interpretarMensagem } from "../parser.js";
 import {
   addManualEntry,
   deleteEntry,
   fetchProfile,
   fetchReports,
-  getJiraSettings,
   saveDailyReport,
-  saveJiraSettings,
-  sendReportToJira,
   updateEntry
 } from "./lib/api.js";
 import { supabase, supabaseConfigured } from "./lib/supabase.js";
@@ -73,11 +70,7 @@ function App() {
   const [selectedReportId, setSelectedReportId] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [filtroMes, setFiltroMes] = useState("");
-  const [modalJira, setModalJira] = useState(false);
-  const [configJira, setConfigJira] = useState({ url: "", email: "", token: "" });
-  const [tokenConfigurado, setTokenConfigurado] = useState(false);
   const [gravando, setGravando] = useState(false);
-  const [enviandoJira, setEnviandoJira] = useState(false);
   const recognitionRef = useRef(null);
   const mensagemRef = useRef(mensagem);
 
@@ -211,7 +204,6 @@ function App() {
   const registroAtual = reports.find((report) => report.id === selectedReportId) || null;
   const entries = registroAtual?.entries || [];
   const totalMinutos = entries.reduce((total, entry) => total + Number(entry.minutes || 0), 0);
-  const semIdentificados = entries.some((entry) => !entry.jira_issue_key);
 
   const dadosMensais = useMemo(() => {
     const agrupado = new Map();
@@ -336,7 +328,7 @@ function App() {
   async function adicionarLancamento() {
     if (!registroAtual) return;
     try {
-      await addManualEntry(registroAtual.id, CARDS[0].chave);
+      await addManualEntry(registroAtual.id);
       await recarregarRelatorios(registroAtual.id);
     } catch (error) {
       window.alert(`Erro ao adicionar lançamento: ${error.message}`);
@@ -349,45 +341,6 @@ function App() {
       await recarregarRelatorios(registroAtual.id);
     } catch (error) {
       window.alert(`Erro ao remover lançamento: ${error.message}`);
-    }
-  }
-
-  async function confirmarJira() {
-    if (!registroAtual) return;
-    setEnviandoJira(true);
-    try {
-      const result = await sendReportToJira(registroAtual.id);
-      window.alert(`Apontamentos enviados ao Jira:\n\n${result.logs.join("\n")}`);
-    } catch (error) {
-      window.alert(`Erro ao enviar ao Jira: ${error.message}`);
-    } finally {
-      setEnviandoJira(false);
-    }
-  }
-
-  async function abrirConfiguracaoJira() {
-    try {
-      const settings = await getJiraSettings();
-      setConfigJira({ url: settings.url, email: settings.email, token: "" });
-      setTokenConfigurado(settings.tokenConfigured);
-      setModalJira(true);
-    } catch (error) {
-      window.alert(`Erro ao carregar configurações Jira: ${error.message}`);
-    }
-  }
-
-  async function salvarConfiguracaoJira(event) {
-    event.preventDefault();
-    try {
-      await saveJiraSettings({
-        url: configJira.url.trim(),
-        email: configJira.email.trim(),
-        token: configJira.token.trim()
-      });
-      setModalJira(false);
-      window.alert("Configurações do Jira salvas no servidor.");
-    } catch (error) {
-      window.alert(`Erro ao salvar configurações: ${error.message}`);
     }
   }
 
@@ -471,7 +424,6 @@ function App() {
               <p>Usuário: <strong style={{ color: "var(--primary-color)" }}>{profile.full_name} ({PERFIS[perfil] || perfil})</strong></p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              {perfil === "coordenador" && <button className="btn btn-secondary" onClick={abrirConfiguracaoJira}><Ic nome="fa-gear" /> Jira</button>}
               <button className="btn btn-secondary" onClick={sair}><Ic nome="fa-right-from-bracket" /> Sair</button>
             </div>
           </header>
@@ -561,19 +513,19 @@ function App() {
                     </div>
                     <div className="table-container">
                       <table className="table-apontamentos">
-                        <thead><tr><th>Trecho Identificado</th><th>Card Jira Associado</th><th>Duração (Minutos / Horas)</th><th>Ações</th></tr></thead>
+                        <thead><tr><th>Trecho Identificado</th><th>Descrição do Card</th><th>Duração (Minutos / Horas)</th><th>Ações</th></tr></thead>
                         <tbody>
                           {entries.map((entry) => (
                             <tr key={entry.id}>
                               <td><input aria-label="Trecho identificado" type="text" value={entry.description} style={{ width: "100%" }} onChange={(event) => atualizarEntradaLocal(entry.id, { description: event.target.value })} onBlur={(event) => persistirEntrada(entry.id, { description: event.target.value })} /></td>
-                              <td><select aria-label="Card Jira associado" value={entry.jira_issue_key || ""} onChange={(event) => {
-                                const key = event.target.value || null;
-                                atualizarEntradaLocal(entry.id, { jira_issue_key: key });
-                                persistirEntrada(entry.id, { jira_issue_key: key });
-                              }}>
-                                <option value="">-- Não Identificado --</option>
-                                {CARDS.map((card) => <option key={card.chave} value={card.chave}>Card {card.chave} - {card.nome}</option>)}
-                              </select></td>
+                              <td><input
+                                aria-label="Descrição do card"
+                                type="text"
+                                placeholder="Descreva o card ou atividade"
+                                value={entry.card_description || ""}
+                                onChange={(event) => atualizarEntradaLocal(entry.id, { card_description: event.target.value })}
+                                onBlur={(event) => persistirEntrada(entry.id, { card_description: event.target.value.trim() || null })}
+                              /></td>
                               <td><input aria-label="Duração em minutos" type="number" min="5" step="5" value={entry.minutes} style={{ width: 90 }} onChange={(event) => atualizarEntradaLocal(entry.id, { minutes: Number(event.target.value) || 0 })} onBlur={(event) => {
                                 const minutes = parseInt(event.target.value || "0", 10);
                                 if (minutes < 1) {
@@ -593,12 +545,6 @@ function App() {
                     <div className="status-box">
                       <span>TOTAL DO DIA: <strong>{fmtHoras(totalMinutos)}</strong> / 8.0h</span>
                       <div className={`badge ${statusJornada(totalMinutos).classe}`}>{statusJornada(totalMinutos).texto}</div>
-                    </div>
-                    {semIdentificados && <div className="alert alert-warning"><Ic nome="fa-triangle-exclamation" /> <span>Existem lançamentos não identificados. Atribua um card válido para prosseguir.</span></div>}
-                    <div className="button-group right-align">
-                      <button type="button" className="btn btn-success" disabled={semIdentificados || enviandoJira} style={{ opacity: semIdentificados || enviandoJira ? 0.6 : 1 }} onClick={confirmarJira}>
-                        <i className="fa-brands fa-jira" aria-hidden="true" /> {enviandoJira ? "Enviando..." : "Confirmar e Enviar ao Jira"}
-                      </button>
                     </div>
                   </div>
                 )}
@@ -637,30 +583,6 @@ function App() {
             </section>
           )}
 
-          {modalJira && (
-            <div className="modal">
-              <form className="modal-content" onSubmit={salvarConfiguracaoJira}>
-                <h3><Ic nome="fa-gear" /> Configurações da API do Jira</h3>
-                <p className="modal-desc">As credenciais ficam no servidor Supabase e não são retornadas ao navegador.</p>
-                <div className="form-group">
-                  <label htmlFor="jira-url">URL Base do Jira</label>
-                  <input id="jira-url" type="url" placeholder="https://sua-empresa.atlassian.net" value={configJira.url} onChange={(event) => setConfigJira({ ...configJira, url: event.target.value })} required />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="jira-email">E-mail de Acesso</label>
-                  <input id="jira-email" type="email" placeholder="seu-email@empresa.com" value={configJira.email} onChange={(event) => setConfigJira({ ...configJira, email: event.target.value })} required />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="jira-token">Token de API</label>
-                  <input id="jira-token" type="password" placeholder={tokenConfigurado ? "Já configurado; em branco para manter" : "Token gerado na Atlassian"} value={configJira.token} onChange={(event) => setConfigJira({ ...configJira, token: event.target.value })} required={!tokenConfigurado} />
-                </div>
-                <div className="modal-actions">
-                  <button type="button" className="btn btn-secondary" onClick={() => setModalJira(false)}>Cancelar</button>
-                  <button type="submit" className="btn btn-primary">Salvar Configurações</button>
-                </div>
-              </form>
-            </div>
-          )}
         </div>
       )}
     </>

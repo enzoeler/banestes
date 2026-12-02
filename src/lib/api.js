@@ -21,7 +21,7 @@ export async function fetchReports() {
   ensureConfigured();
   const { data, error } = await supabase
     .from("workday_reports")
-    .select("id, owner_id, employee_name, work_date, entries:work_entries(id, minutes, description, jira_issue_key)")
+    .select("id, owner_id, employee_name, work_date, entries:work_entries(id, minutes, description, card_description:jira_issue_key)")
     .order("work_date", { ascending: false });
   if (error) throw error;
   return data || [];
@@ -34,7 +34,7 @@ export async function saveDailyReport(workDate, entries) {
     p_entries: entries.map((entry) => ({
       minutes: entry.minutos,
       description: entry.trecho,
-      jira_issue_key: entry.card?.chave || null
+      jira_issue_key: null
     }))
   });
   if (error) throw error;
@@ -43,17 +43,22 @@ export async function saveDailyReport(workDate, entries) {
 
 export async function updateEntry(entryId, values) {
   ensureConfigured();
-  const { error } = await supabase.from("work_entries").update(values).eq("id", entryId);
+  const updates = { ...values };
+  if (Object.prototype.hasOwnProperty.call(updates, "card_description")) {
+    updates.jira_issue_key = updates.card_description;
+    delete updates.card_description;
+  }
+  const { error } = await supabase.from("work_entries").update(updates).eq("id", entryId);
   if (error) throw error;
 }
 
-export async function addManualEntry(reportId, cardKey) {
+export async function addManualEntry(reportId) {
   ensureConfigured();
   const { error } = await supabase.from("work_entries").insert({
     report_id: reportId,
     minutes: 60,
     description: "Atividade extra",
-    jira_issue_key: cardKey
+    jira_issue_key: null
   });
   if (error) throw error;
 }

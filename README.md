@@ -1,6 +1,6 @@
 # Sistema de Apontamento de Horas
 
-Aplicação React com Supabase Auth e PostgreSQL para registrar relatos, validar lançamentos, consolidar relatórios e enviar worklogs ao Jira por uma Edge Function.
+Aplicação React com Supabase Auth e PostgreSQL para registrar relatos, descrever cards livremente, validar lançamentos e consolidar relatórios.
 
 ## Conectar ao projeto Supabase
 
@@ -21,7 +21,7 @@ Aplicação React com Supabase Auth e PostgreSQL para registrar relatos, validar
 
 Nunca coloque a chave `service_role` no frontend, em variáveis `VITE_*` ou no Git.
 
-## Configurar banco e Edge Function
+## Configurar banco
 
 Com o Supabase CLI instalado ou via `npx`:
 
@@ -29,10 +29,9 @@ Com o Supabase CLI instalado ou via `npx`:
 npx supabase login
 npx supabase link --project-ref SEU_PROJECT_REF
 npx supabase db push
-npx supabase functions deploy jira
 ```
 
-O `project-ref` é o identificador do projeto no painel Supabase. A migração cria perfis, apontamentos, lançamentos, políticas RLS e a tabela privada das configurações Jira. A Edge Function recebe credenciais do usuário autenticado e mantém o token Jira somente no servidor.
+O `project-ref` é o identificador do projeto no painel Supabase. As migrações criam perfis, apontamentos, lançamentos e políticas RLS. O funcionário informa livremente a descrição do card na validação diária.
 
 Configure também **Authentication → URL Configuration** com a URL da aplicação na Vercel e `http://localhost:5173` para desenvolvimento. Para o cadastro sem e-mail, desative a confirmação por e-mail conforme a seção abaixo.
 
